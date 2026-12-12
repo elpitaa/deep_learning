@@ -160,7 +160,8 @@ def server(input, output, session):
                                      name="Aktual > ambang",
                                      marker=dict(color="crimson", size=7)))
         fig.add_hline(y=thr(), line_dash="dot", line_color="orange",
-                      annotation_text=f"Ambang P90 = {thr():.0f}", annotation_position="top left")
+                      annotation_text=f"Ambang P90 = {thr():.1f}", annotation_position="top right",
+                      annotation_bgcolor="rgba(255,255,255,0.85)")
         fig.update_layout(template="plotly_white", height=430, hovermode="x unified",
                           margin=dict(l=55, r=20, t=40, b=40),
                           yaxis_title="PM2.5 (µg/m³)",
@@ -187,8 +188,9 @@ def server(input, output, session):
             return "Tidak ada jam di atas ambang pada rentang ini."
         bl, bg = (h["lstm"] - h["aktual"]).mean(), (h["gru"] - h["aktual"]).mean()
         return (f"Pada {len(h)} jam di atas ambang dalam rentang ini, rata-rata prediksi LSTM "
-                f"{bl:+.1f} dan GRU {bg:+.1f} µg/m³ terhadap aktual (negatif = meremehkan puncak). "
-                f"Ini rentang pendek, bukan hasil data uji penuh.")
+                f"{bl:+.2f} dan GRU {bg:+.2f} µg/m³ terhadap aktual (negatif = meremehkan puncak). "
+                f"Ini rentang pendek, bukan hasil data uji penuh. R? di subset memakai variansi "
+                f"subset itu sehingga tidak sebanding dengan R? data uji penuh.")
 
     @render.data_frame
     def summary_tbl():
