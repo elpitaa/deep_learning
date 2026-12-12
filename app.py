@@ -50,9 +50,9 @@ def metrics_row(d, col, label):
     ss = ((z["aktual"] - z["aktual"].mean()) ** 2).sum()
     r2 = 1 - (e ** 2).sum() / ss if len(z) > 1 and ss > 0 else np.nan
     return {"Model": label, "n jam": len(z),
-            "MAE": round(e.abs().mean(), 2),
-            "RMSE": round(float(np.sqrt((e ** 2).mean())), 2),
-            "Bias": round(e.mean(), 2), "R²": round(r2, 3)}
+            "MAE": f"{e.abs().mean():.2f}",
+            "RMSE": f"{float(np.sqrt((e ** 2).mean())):.2f}",
+            "Bias": f"{e.mean():.2f}", "R²": f"{r2:.3f}"}
 
 
 SPEC = """
@@ -189,8 +189,8 @@ def server(input, output, session):
         bl, bg = (h["lstm"] - h["aktual"]).mean(), (h["gru"] - h["aktual"]).mean()
         return (f"Pada {len(h)} jam di atas ambang dalam rentang ini, rata-rata prediksi LSTM "
                 f"{bl:+.2f} dan GRU {bg:+.2f} µg/m³ terhadap aktual (negatif = meremehkan puncak). "
-                f"Ini rentang pendek, bukan hasil data uji penuh. R? di subset memakai variansi "
-                f"subset itu sehingga tidak sebanding dengan R? data uji penuh.")
+                f"Ini rentang pendek, bukan hasil data uji penuh. R² di subset memakai variansi "
+                f"subset itu sehingga tidak sebanding dengan R² data uji penuh.")
 
     @render.data_frame
     def summary_tbl():
