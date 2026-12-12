@@ -10,7 +10,7 @@ from .data import prepare_data, inverse_target
 MODEL_DIR = RESULTS / "models"
 METRIC_DIR = RESULTS / "metrics"
 FIG_DIR = RESULTS / "figures"
-SEEDS = [42, 43, 44, 45, 46]
+SEEDS = list(range(42, 52))
 
 TAG = sys.argv[1] if len(sys.argv) > 1 else "direct"
 
