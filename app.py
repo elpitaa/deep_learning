@@ -1,10 +1,11 @@
 import json
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 from shiny import App, reactive, render, ui
+from shinywidgets import output_widget, render_widget
 
 ROOT = Path(__file__).resolve().parent
 
@@ -12,7 +13,7 @@ DATASETS = {
     "Unijoyo (Bangkalan, Open-Meteo/CAMS)": {
         "dir": ROOT / "results" / "unijoyo", "tag": "w2",
         "note": "Data analisis model CAMS (±45 km) via Open-Meteo, bukan sensor lapangan. "
-                "1 titik, jam per jam, Agu 2022 s/d Des 2026."},
+                "1 titik, per jam, Agu 2022 s/d Des 2026."},
     "Beijing (UCI, 12 stasiun)": {
         "dir": ROOT / "results", "tag": "w8",
         "note": "Data sensor 12 stasiun Beijing, Mar 2013 s/d Feb 2017."},
@@ -20,11 +21,12 @@ DATASETS = {
 AVAILABLE = {k: v for k, v in DATASETS.items()
              if (v["dir"] / f"predictions_{v['tag']}.csv").exists()}
 if not AVAILABLE:
-    raise SystemExit("Belum ada file predictions_*.csv. Jalankan: python -m src.export_preds <tag>")
+    raise SystemExit("Belum ada predictions_*.csv. Jalankan: python -m src.export_preds <tag>")
 
-STYLE = {"naif": ("Naif", "gray", "--"),
-         "lstm": ("LSTM", "tab:blue", "-"),
-         "gru": ("GRU", "tab:red", "-")}
+# nama, warna, gaya garis (plotly)
+STYLE = {"naif": ("Naif", "gray", "dot"),
+         "lstm": ("LSTM", "#1f77b4", "solid"),
+         "gru": ("GRU", "#ff7f0e", "dash")}
 
 _cache = {}
 
@@ -42,13 +44,47 @@ def read_csv_safe(path):
     return pd.read_csv(path) if path.exists() else pd.DataFrame({"Info": [f"Belum ada: {path.name}"]})
 
 
+def metrics_row(d, col, label):
+    z = d[["aktual", col]].dropna()
+    e = z[col] - z["aktual"]
+    ss = ((z["aktual"] - z["aktual"].mean()) ** 2).sum()
+    r2 = 1 - (e ** 2).sum() / ss if len(z) > 1 and ss > 0 else np.nan
+    return {"Model": label, "n jam": len(z),
+            "MAE": round(e.abs().mean(), 2),
+            "RMSE": round(float(np.sqrt((e ** 2).mean())), 2),
+            "Bias": round(e.mean(), 2), "R²": round(r2, 3)}
+
+
+SPEC = """
+**Rancangan eksperimen**
+
+| Komponen | Nilai |
+|---|---|
+| Model | LSTM dan GRU, 1 lapisan, 64 unit, dropout 0,2, Dense(1) |
+| Input | 24 jam terakhir (lookback = 24), prediksi 1 jam ke depan |
+| Fitur | PM2.5, PM10, SO2, NO2, CO, O3, TEMP, PRES, DEWP, RAIN, WSPM + arah angin (one-hot). Beijing +12 one-hot stasiun (39 fitur); Unijoyo 27 fitur |
+| Optimasi | Adam (lr 1e-3), batch 128, maks 50 epoch, early stopping (sabar 5) |
+| Loss | MSE dengan **bobot W** untuk sampel di atas ambang polusi tinggi |
+| Split | 70/15/15 berdasarkan waktu (per stasiun), scaler hanya dari data latih |
+| Ambang polusi tinggi | Persentil 90 PM2.5 data latih (Unijoyo 69,4; Beijing 184 µg/m³) |
+| Evaluasi | MAE, RMSE, R², bias; rata-rata 5 seed; baseline naif (nilai jam terakhir) |
+
+**W** adalah *bobot loss* (bukan ukuran jendela). Unijoyo memakai W=2 (dipilih dari validasi, 5 seed);
+Beijing memakai W=8.
+
+**Keterbatasan.** Sampel polusi tinggi terbatas (Unijoyo ±500 jam di data uji). Data Unijoyo
+berasal dari model, bukan pengukuran. Ambang "tinggi" bersifat relatif terhadap tiap dataset.
+Hasil LSTM vs GRU saat polusi tinggi tidak konsisten antar dataset dan antar nilai W.
+"""
+
 app_ui = ui.page_navbar(
     ui.nav_panel(
         "Prediksi vs aktual",
         ui.card(ui.card_header("Prediksi PM2.5 satu jam ke depan vs aktual"),
-                ui.output_plot("plot", height="380px")),
+                output_widget("plot")),
         ui.card(ui.card_header("Metrik pada rentang terpilih"),
-                ui.output_data_frame("tbl")),
+                ui.output_data_frame("tbl"),
+                ui.output_text("peak_note")),
     ),
     ui.nav_panel(
         "Ringkasan hasil",
@@ -58,19 +94,7 @@ app_ui = ui.page_navbar(
                 ui.output_data_frame("range_tbl")),
         ui.card(ui.output_image("range_img", height="auto")),
     ),
-    ui.nav_panel(
-        "Catatan",
-        ui.markdown(
-            "**Rancangan.** LSTM dan GRU dengan arsitektur sama (64 unit, lookback 24 jam, "
-            "horizon 1 jam). Split 70/15/15 berdasar waktu, scaler dari data latih saja, "
-            "ambang polusi tinggi = persentil 90 data latih. Prediksi di dashboard adalah "
-            "rata-rata 5 seed.\n\n"
-            "**Pembobotan loss (W).** Sampel di atas ambang diberi bobot W. Unijoyo memakai W=2 "
-            "(dipilih dari validasi); Beijing memakai W=8.\n\n"
-            "**Keterbatasan.** Sampel polusi tinggi terbatas (Unijoyo ±500 jam di data uji). "
-            "Data Unijoyo adalah keluaran model, bukan pengukuran. Ambang 'tinggi' bersifat "
-            "relatif terhadap tiap dataset."),
-    ),
+    ui.nav_panel("Spesifikasi & catatan", ui.markdown(SPEC)),
     sidebar=ui.sidebar(
         ui.input_select("dataset", "Dataset", list(AVAILABLE)),
         ui.input_select("station", "Stasiun", []),
@@ -78,9 +102,9 @@ app_ui = ui.page_navbar(
         ui.input_checkbox_group("models", "Tampilkan model",
                                 {k: v[0] for k, v in STYLE.items()},
                                 selected=["lstm", "gru"]),
-        ui.input_checkbox("only_high", "Metrik hanya saat polusi tinggi", False),
+        ui.input_checkbox("only_high", "Sorot jam polusi tinggi & hitung metrik hanya di jam itu", False),
         ui.output_text("info"),
-        width=300,
+        width=310,
     ),
     title="PM2.5: LSTM vs GRU",
 )
@@ -113,24 +137,34 @@ def server(input, output, session):
     @render.text
     def info():
         c = AVAILABLE[input.dataset()]
-        return f"{c['note']}\nAmbang polusi tinggi (P90 latih): {thr():.1f} µg/m³. W={c['tag'][1:]}, rata-rata 5 seed."
+        return (f"{c['note']}\nAmbang polusi tinggi (P90 data latih): {thr():.1f} µg/m³.\n"
+                f"Bobot loss W={c['tag'][1:]} (sampel di atas ambang dihitung {c['tag'][1:]}× "
+                f"lebih berat saat pelatihan). Lookback 24 jam. Prediksi = rata-rata 5 seed.")
 
-    @render.plot
+    @render_widget
     def plot():
         d = sub()
-        fig, ax = plt.subplots(figsize=(11, 4))
+        fig = go.Figure()
         if d.empty:
-            ax.text(0.5, 0.5, "Tidak ada data pada rentang ini", ha="center")
+            fig.add_annotation(text="Tidak ada data pada rentang ini", showarrow=False)
             return fig
-        ax.plot(d["datetime"], d["aktual"], "k", lw=2, label="Aktual")
+        fig.add_trace(go.Scatter(x=d["datetime"], y=d["aktual"], name="Aktual", mode="lines",
+                                 line=dict(color="black", width=3)))
         for m in input.models():
-            lab, col, ls = STYLE[m]
-            ax.plot(d["datetime"], d[m], color=col, ls=ls, lw=1.3, label=lab)
-        ax.axhline(thr(), color="orange", ls=":", label=f"Ambang P90 = {thr():.0f}")
-        ax.set_ylabel("PM2.5 (µg/m³)")
-        ax.legend(ncol=5, fontsize=8)
-        fig.autofmt_xdate()
-        fig.tight_layout()
+            lab, col, dash = STYLE[m]
+            fig.add_trace(go.Scatter(x=d["datetime"], y=d[m], name=lab, mode="lines",
+                                     line=dict(color=col, width=1.8, dash=dash), opacity=0.9))
+        if input.only_high():
+            h = d[d["aktual"] > thr()]
+            fig.add_trace(go.Scatter(x=h["datetime"], y=h["aktual"], mode="markers",
+                                     name="Aktual > ambang",
+                                     marker=dict(color="crimson", size=7)))
+        fig.add_hline(y=thr(), line_dash="dot", line_color="orange",
+                      annotation_text=f"Ambang P90 = {thr():.0f}", annotation_position="top left")
+        fig.update_layout(template="plotly_white", height=430, hovermode="x unified",
+                          margin=dict(l=55, r=20, t=40, b=40),
+                          yaxis_title="PM2.5 (µg/m³)",
+                          legend=dict(orientation="h", y=1.12, x=0))
         return fig
 
     @render.data_frame
@@ -140,14 +174,21 @@ def server(input, output, session):
             return render.DataGrid(pd.DataFrame({"Info": ["Tidak ada data"]}))
         if input.only_high():
             d = d[d["aktual"] > thr()]
-        rows = []
-        for m, (lab, _, _) in STYLE.items():
-            e = (d[m] - d["aktual"]).dropna()
-            rows.append({"Model": lab, "n jam": len(e),
-                         "MAE": round(e.abs().mean(), 2),
-                         "RMSE": round(float(np.sqrt((e ** 2).mean())), 2),
-                         "Bias": round(e.mean(), 2)})
+        rows = [metrics_row(d, m, lab) for m, (lab, _, _) in STYLE.items()]
         return render.DataGrid(pd.DataFrame(rows))
+
+    @render.text
+    def peak_note():
+        d = sub()
+        if d.empty:
+            return ""
+        h = d[d["aktual"] > thr()].dropna(subset=["aktual", "lstm", "gru"])
+        if h.empty:
+            return "Tidak ada jam di atas ambang pada rentang ini."
+        bl, bg = (h["lstm"] - h["aktual"]).mean(), (h["gru"] - h["aktual"]).mean()
+        return (f"Pada {len(h)} jam di atas ambang dalam rentang ini, rata-rata prediksi LSTM "
+                f"{bl:+.1f} dan GRU {bg:+.1f} µg/m³ terhadap aktual (negatif = meremehkan puncak). "
+                f"Ini rentang pendek, bukan hasil data uji penuh.")
 
     @render.data_frame
     def summary_tbl():
@@ -166,4 +207,4 @@ def server(input, output, session):
         return {"src": str(p), "width": "100%"} if p.exists() else None
 
 
-app = App(app_ui, server)  
+app = App(app_ui, server)
