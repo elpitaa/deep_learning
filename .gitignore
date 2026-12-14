@@ -1,0 +1,6 @@
+.venv/
+data/
+results/models/
+__pycache__/
+.ipynb_checkpoints/
+results/*/models/

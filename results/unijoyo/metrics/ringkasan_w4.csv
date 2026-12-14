@@ -1,0 +1,7 @@
+Skenario,Model,n_seed,MAE,RMSE,R2
+semua_data,NAIF,1,5.510,11.447,0.796
+semua_data,LSTM,5,4.204 ± 0.159,7.326 ± 0.241,0.916 ± 0.006
+semua_data,GRU,5,4.014 ± 0.112,7.884 ± 0.270,0.903 ± 0.007
+polusi_tinggi,NAIF,1,12.736,18.206,0.581
+polusi_tinggi,LSTM,5,9.298 ± 0.391,12.650 ± 0.482,0.798 ± 0.015
+polusi_tinggi,GRU,5,9.488 ± 0.347,13.515 ± 0.479,0.769 ± 0.016
